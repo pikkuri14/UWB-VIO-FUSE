@@ -68,6 +68,8 @@ flowchart LR
 | 2 | 0 | 5 | 3 |
 | 3 | 0 | -5 | 2 |
 
+Four anchors are the minimum for a 3D position with this method. The house world also contains a fifth anchor, which the node ignores.
+
 ## Repository layout
 
 | Path | Contents |
@@ -100,15 +102,14 @@ roslaunch uwb ekf.launch
 roslaunch turtlebot3_teleop turtlebot3_teleop_key.launch
 ```
 
-> [!WARNING]
-> **Known issue:** `loc1()` in [`uwbmultilateration.py`](uwb/scripts/uwbmultilateration.py) reads a fifth anchor, but only four are defined. The node stops with an `IndexError` at the first range message. The recorded results are not affected.
+> [!NOTE]
+> The recordings in `results/` were made with an earlier version of the multilateration node. The current version fixes two crashes and replaces hand-tuned position offsets with the correct four-anchor equations. In a Gazebo check at six fixed positions, its 3D error was 0.76 m for smoothed UWB, close to the 0.75 to 0.80 m in the recordings. Fusion was not recorded again.
 
 ## Limitations
 
 - **Simulation only.** The method has not been tested on real UWB or camera hardware.
 - **VIO is close to ideal.** It is Gazebo odometry with small noise and no drift, so on its own it is more accurate (0.03 m) than the fused output. Real VIO would drift, which is the case fusion is meant for.
 - **Non-line-of-sight is approximated.** The signal labelled NLOS uses the same ranges without smoothing and with ±10 cm of extra noise. It does not model signals passing through walls.
-- **Fixed offsets.** The multilateration output is corrected with constants tuned for this scene.
 - **Movement in steps.** In the recorded runs the robot jumps between test points instead of driving continuously.
 
 ## Credits

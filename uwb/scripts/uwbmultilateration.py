@@ -36,18 +36,11 @@ class Multi_node:
         self.pub_r = rospy.Publisher('/r', Float32, queue_size=100)
         self.pub_rf = rospy.Publisher('/rf', Float32, queue_size=100)
        
-        #anchor 0,1,2,3
-        self.msg_ranging = [0,0,0,0]
+        # Positions of uwb_anchor0 to uwb_anchor3. Four anchors are enough for a 3D position.
         self.anchor_pos = [[5,0,5],[-5,0,4],[0,5,3],[0,-5,2]]
-        #gpt
-        self.anchor_pos_a = np.array([[5,0,5],[-5,0,4],[0,5,3],[0,-5,2]])
-        self.msg_ranging_a = np.array([0,0,0,0])
-
-        # xiyizi -> k1k2k3k4
-        self.k = [0,0,0,0,0]
-        for i in range(4):
-            for j in range(2):
-                self.k[i] =+ self.anchor_pos[i][j]**2
+        self.anchor_pos_a = np.array(self.anchor_pos, dtype=float)
+        # Latest range to each anchor in metres, 0 until the first message
+        self.msg_ranging = [0] * len(self.anchor_pos)
 
         self.P=lx.Project(mode='3D',solver='LSE')
         self.P.add_anchor('anchore_A',(5,0,3))
@@ -57,18 +50,8 @@ class Multi_node:
         self.t,self.label=self.P.add_target()
 
     def rangingCallback(self, msg):
-            if msg.anchorId == 0 : self.msg_ranging[0] = msg.range/1000
-            if msg.anchorId == 1 : self.msg_ranging[1] = msg.range/1000
-            if msg.anchorId == 2 : self.msg_ranging[2] = msg.range/1000
-            if msg.anchorId == 3 : self.msg_ranging[3] = msg.range/1000
-
-            # if msg.anchorId == 0 : self.msg_ranging_a[0] = msg.range/1000
-            # if msg.anchorId == 1 : self.msg_ranging_a[1] = msg.range/1000
-            # if msg.anchorId == 2 : self.msg_ranging_a[2] = msg.range/1000
-            # if msg.anchorId == 3 : self.msg_ranging_a[3] = msg.range/1000
-
-            
-    
+            if 0 <= msg.anchorId < len(self.msg_ranging):
+                self.msg_ranging[msg.anchorId] = msg.range/1000.0
 
     def main(self):
 
@@ -83,11 +66,9 @@ class Multi_node:
             self.t.add_measure('anchore_D',self.msg_ranging[3])
 
 
-            if self.msg_ranging[0] != 0:
+            if np.count_nonzero(self.msg_ranging) >= 4:
                 
-                # rospy.loginfo(self.trilaterate_3d(self.anchor_pos_a, self.msg_ranging_a))
-
-                rospy.loginfo(self.gps_solve(list(self.anchor_pos_a), self.msg_ranging))
+                rospy.loginfo(self.gps_solve(self.msg_ranging, list(self.anchor_pos_a)))
                 self.msg.header.stamp = rospy.Time.now()
                 self.msg.header.frame_id = "map"
                 self.msg.child_frame_id = "odom"
@@ -139,24 +120,19 @@ class Multi_node:
         return minimize(error, x0, args=(stations_coordinates, distances_to_station), method='Nelder-Mead').x
 
     def loc1(self):
+        """Linear least-squares position from every anchor that has reported a range.
 
+        Subtracting the sphere equation of the first anchor from the others gives
+        2 (p_i - p_0) . x = r_0^2 - r_i^2 + |p_i|^2 - |p_0|^2
+        """
+        ranges = np.array(self.msg_ranging, dtype=float)
+        seen = ranges > 0
+        p, r = self.anchor_pos_a[seen], ranges[seen]
+        k = (p**2).sum(axis=1)
 
-        A = np.array([[self.anchor_pos[1][0] - self.anchor_pos[0][0], self.anchor_pos[1][1] - self.anchor_pos[0][1], self.anchor_pos[1][2] - self.anchor_pos[0][2]], 
-                      [self.anchor_pos[2][0] - self.anchor_pos[0][0], self.anchor_pos[2][1] - self.anchor_pos[0][1], self.anchor_pos[2][2] - self.anchor_pos[0][2]],
-                      [self.anchor_pos[3][0] - self.anchor_pos[0][0], self.anchor_pos[3][1] - self.anchor_pos[0][1], self.anchor_pos[3][2] - self.anchor_pos[0][2]],
-                      [self.anchor_pos[4][0] - self.anchor_pos[0][0], self.anchor_pos[4][1] - self.anchor_pos[0][1], self.anchor_pos[4][2] - self.anchor_pos[0][2]]])
-        
-        b = np.array([(self.msg_ranging[0]**2 - self.msg_ranging[1]**2 - self.k[0] + self.k[1]),
-                      (self.msg_ranging[0]**2 - self.msg_ranging[2]**2 - self.k[0] + self.k[2]),
-                      (self.msg_ranging[0]**2 - self.msg_ranging[3]**2 - self.k[0] + self.k[3]),
-                      (self.msg_ranging[0]**2 - self.msg_ranging[4]**2 - self.k[0] + self.k[4])])
-        r = np.dot(np.linalg.inv((np.dot(A.T,A))),np.dot(A.T,b))/2
-
-        r[0] = r[0] - 0.43
-        r[1] = r[1] - 1.7
-        r[2] = r[2] + 5.8
-
-        return r
+        A = 2 * (p[1:] - p[0])
+        b = r[0]**2 - r[1:]**2 + k[1:] - k[0]
+        return np.linalg.lstsq(A, b, rcond=None)[0]
 
     def trilaterate_3d(self,anchor_positions,distances):
         def residual(point, anchor_positions, distances):
